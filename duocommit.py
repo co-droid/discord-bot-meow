@@ -3,16 +3,32 @@ import os
 import json
 import random
 from discord.ext import commands
-from discord import app_commands
-from datetime import datetime
+from discord import app_commands, ui
+from datetime import datetime, date
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from supabase import create_client, Client
+
+SUPABASE_URL = "https://xkybxpogpeuguutjnjlf.supabase.co"
+SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhreWJ4cG9ncGV1Z3V1dGpuamxmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODAxNDYyODksImV4cCI6MjA5NTcyMjI4OX0.Rme-Sc2XN9q014It3QeWwCxddjY2maY8RaS7folmkH0"
+supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 intents = discord.Intents.default()
 intents.message_content = True
 bot = commands.Bot(command_prefix="!", intents=intents)
 
-DATA_FILE = "streaks.json"
 CHANNEL_ID = 1510286419262836776
+
+CAT_DATE = date(2026, 11, 29)
+JUNE_END = date(2026, 6, 30)
+
+def days_to_cat():
+    return (CAT_DATE - date.today()).days
+
+def days_left_in_june():
+    today = date.today()
+    if today > JUNE_END:
+        return 0
+    return (JUNE_END - today).days
 
 SHAME_MESSAGES = [
     "was too busy scrolling to study today. Classic. 📱",
@@ -23,25 +39,142 @@ SHAME_MESSAGES = [
     "took a day off without asking Deadpool. Unacceptable. 😤",
     "is currently experiencing what we call a motivation crisis. 💀",
     "was last seen doom scrolling at 2am. We know. 👀",
-    "has 6 months. And chose to waste one day of it. Noted. ⏳",
+    "has 151 days. And chose to waste one. Noted. ⏳",
 ]
 
 WELL_DONE_MESSAGES = [
     "Everyone showed up today. Deadpool respects that. 🔥",
     "Full house. This is what 99 percentile looks like in the making. ⚡",
-    "All committed. The consistency is building. Keep it ugly and keep it real. 💪",
+    "All committed. Keep it ugly and keep it real. 💪",
     "Nobody slipped today. June is looking good. 🎯",
 ]
 
-def load_data():
-    if os.path.exists(DATA_FILE):
-        with open(DATA_FILE, "r") as f:
-            return json.load(f)
-    return {}
+def get_user(user_id: str):
+    result = supabase.table("streaks").select("*").eq("user_id", user_id).execute()
+    if result.data:
+        return result.data[0]
+    return None
 
-def save_data(data):
-    with open(DATA_FILE, "w") as f:
-        json.dump(data, f, indent=4)
+def create_user(user_id: str, username: str):
+    supabase.table("streaks").insert({
+        "user_id": user_id,
+        "username": username,
+        "streak": 0,
+        "committed_today": False,
+        "freeze_available": 1,
+        "history": "[]",
+        "remind_hour": None
+    }).execute()
+    return get_user(user_id)
+
+def update_user(user_id: str, data: dict):
+    supabase.table("streaks").update(data).eq("user_id", user_id).execute()
+
+def get_all_users():
+    result = supabase.table("streaks").select("*").execute()
+    return result.data or []
+
+class CommitModal(ui.Modal, title="Log Your Day — CAT 2026"):
+    quant = ui.TextInput(
+        label="📚 Quant",
+        placeholder="Topic + questions solved (e.g. Percentages 20 questions)",
+        required=True,
+        max_length=200
+    )
+    dilr = ui.TextInput(
+        label="🧩 DILR",
+        placeholder="Sets attempted (e.g. 2 linear arrangement sets)",
+        required=True,
+        max_length=200
+    )
+    varc = ui.TextInput(
+        label="📖 VARC",
+        placeholder="RC count or topic (e.g. 1 RC passage)",
+        required=True,
+        max_length=200
+    )
+    personal = ui.TextInput(
+        label="⚡ Personal Challenge",
+        placeholder="Energy today + honest reflection",
+        required=True,
+        max_length=300,
+        style=discord.TextStyle.paragraph
+    )
+
+    async def on_submit(self, interaction: discord.Interaction):
+        user_id = str(interaction.user.id)
+        user = get_user(user_id)
+        if not user:
+            user = create_user(user_id, interaction.user.name)
+
+        if user["committed_today"]:
+            await interaction.response.send_message(
+                f"Already committed today! Streak: **{user['streak']} days** 🔥",
+                ephemeral=True
+            )
+            return
+
+        history = json.loads(user["history"] or "[]")
+        history.append({
+            "date": datetime.now().strftime("%Y-%m-%d"),
+            "quant": str(self.quant),
+            "dilr": str(self.dilr),
+            "varc": str(self.varc),
+            "personal": str(self.personal)
+        })
+
+        new_streak = user["streak"] + 1
+        new_freeze = user["freeze_available"]
+        if new_streak % 5 == 0:
+            new_freeze += 1
+
+        update_user(user_id, {
+            "streak": new_streak,
+            "committed_today": True,
+            "history": json.dumps(history),
+            "freeze_available": new_freeze,
+            "username": interaction.user.name
+        })
+
+        if new_streak >= 30:
+            streak_emoji = "🏆"
+        elif new_streak >= 14:
+            streak_emoji = "⚡"
+        elif new_streak >= 7:
+            streak_emoji = "🔥"
+        else:
+            streak_emoji = "✅"
+
+        embed = discord.Embed(
+            title=f"{streak_emoji} Day {new_streak} — Commit Logged",
+            description=f"**{interaction.user.mention}** showed up today.",
+            color=discord.Color.green()
+        )
+        embed.add_field(name="📚 Quant", value=str(self.quant), inline=False)
+        embed.add_field(name="🧩 DILR", value=str(self.dilr), inline=False)
+        embed.add_field(name="📖 VARC", value=str(self.varc), inline=False)
+        embed.add_field(name="⚡ Personal", value=str(self.personal), inline=False)
+        embed.add_field(name="🔥 Streak", value=f"**{new_streak} days**", inline=True)
+        embed.add_field(name="📅 June left", value=f"**{days_left_in_june()} days**", inline=True)
+        embed.add_field(name="⏳ Days to CAT", value=f"**{days_to_cat()} days**", inline=True)
+        embed.set_footer(text="CAT 2026 — November 29")
+        await interaction.response.send_message(embed=embed)
+
+class CommitButton(ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @ui.button(label="Log My Day", style=discord.ButtonStyle.green, emoji="✅", custom_id="commit_button")
+    async def commit_button(self, interaction: discord.Interaction, button: ui.Button):
+        user_id = str(interaction.user.id)
+        user = get_user(user_id)
+        if user and user["committed_today"]:
+            await interaction.response.send_message(
+                f"Already committed today! Streak: **{user['streak']} days** 🔥",
+                ephemeral=True
+            )
+            return
+        await interaction.response.send_modal(CommitModal())
 
 @bot.event
 async def on_ready():
@@ -51,6 +184,7 @@ async def on_ready():
         print(f"Synced {len(synced)} commands.")
     except Exception as e:
         print(e)
+    bot.add_view(CommitButton())
     scheduler = AsyncIOScheduler()
     scheduler.add_job(daily_streak_check, "cron", hour=23, minute=59)
     scheduler.add_job(reminder_first, "cron", hour=18, minute=0)
@@ -58,81 +192,26 @@ async def on_ready():
     scheduler.add_job(reminder_final, "cron", hour=23, minute=30)
     scheduler.start()
 
-@bot.tree.command(name="commit", description="Log your full day of CAT prep and save your streak!")
-@app_commands.describe(
-    quant="What did you do in Quant? (topic + questions solved)",
-    dilr="What did you do in DILR? (sets attempted)",
-    varc="What did you do in VARC? (RC count or topic)",
-    personal="Your energy today + any personal challenge"
-)
-async def commit(
-    interaction: discord.Interaction,
-    quant: str,
-    dilr: str,
-    varc: str,
-    personal: str
-):
+@bot.tree.command(name="commit", description="Log your day and save your streak!")
+async def commit(interaction: discord.Interaction):
     user_id = str(interaction.user.id)
-    data = load_data()
-    if user_id not in data:
-        data[user_id] = {
-            "streak": 0,
-            "committed_today": False,
-            "username": interaction.user.name,
-            "history": [],
-            "freeze_available": 1,
-            "remind_hour": None
-        }
-    if data[user_id]["committed_today"]:
+    user = get_user(user_id)
+    if user and user["committed_today"]:
         await interaction.response.send_message(
-            f"Already committed today! Current streak: **{data[user_id]['streak']} days** 🔥",
+            f"Already committed today! Streak: **{user['streak']} days** 🔥",
             ephemeral=True
         )
         return
-    data[user_id]["streak"] += 1
-    data[user_id]["committed_today"] = True
-    data[user_id]["history"].append({
-        "date": datetime.now().strftime("%Y-%m-%d"),
-        "quant": quant,
-        "dilr": dilr,
-        "varc": varc,
-        "personal": personal
-    })
-    if data[user_id]["streak"] % 5 == 0:
-        data[user_id]["freeze_available"] = data[user_id].get("freeze_available", 0) + 1
-    save_data(data)
-
-    streak = data[user_id]["streak"]
-    if streak >= 30:
-        streak_emoji = "🏆"
-    elif streak >= 14:
-        streak_emoji = "⚡"
-    elif streak >= 7:
-        streak_emoji = "🔥"
-    else:
-        streak_emoji = "✅"
-
-    embed = discord.Embed(
-        title=f"{streak_emoji} Day {streak} — Commit Logged",
-        description=f"**{interaction.user.mention}** showed up today.",
-        color=discord.Color.green()
-    )
-    embed.add_field(name="📚 Quant", value=quant, inline=False)
-    embed.add_field(name="🧩 DILR", value=dilr, inline=False)
-    embed.add_field(name="📖 VARC", value=varc, inline=False)
-    embed.add_field(name="⚡ Personal", value=personal, inline=False)
-    embed.set_footer(text=f"Streak: {streak} days | CAT 2026")
-    await interaction.response.send_message(embed=embed)
+    await interaction.response.send_modal(CommitModal())
 
 @bot.tree.command(name="stats", description="See your personal prep history")
 async def stats(interaction: discord.Interaction):
     user_id = str(interaction.user.id)
-    data = load_data()
-    if user_id not in data or not data[user_id].get("history"):
-        await interaction.response.send_message("No commits yet. Use /commit to start your streak.", ephemeral=True)
+    user = get_user(user_id)
+    if not user:
+        await interaction.response.send_message("No commits yet. Use /commit to start.", ephemeral=True)
         return
-    user = data[user_id]
-    history = user.get("history", [])
+    history = json.loads(user["history"] or "[]")
     last_5 = history[-5:]
     history_text = ""
     for entry in reversed(last_5):
@@ -145,55 +224,56 @@ async def stats(interaction: discord.Interaction):
         title=f"{interaction.user.name}'s Prep Journey",
         color=discord.Color.blue()
     )
-    embed.add_field(name="🔥 Current Streak", value=f"**{user['streak']} days**", inline=True)
+    embed.add_field(name="🔥 Streak", value=f"**{user['streak']} days**", inline=True)
     embed.add_field(name="📅 Total Days", value=f"**{len(history)}**", inline=True)
-    embed.add_field(name="❄️ Freezes Left", value=f"**{user.get('freeze_available', 0)}**", inline=True)
+    embed.add_field(name="❄️ Freezes", value=f"**{user.get('freeze_available', 0)}**", inline=True)
+    embed.add_field(name="📅 June left", value=f"**{days_left_in_june()} days**", inline=True)
+    embed.add_field(name="⏳ Days to CAT", value=f"**{days_to_cat()} days**", inline=True)
     embed.add_field(name="Last 5 Days", value=history_text or "Nothing yet", inline=False)
     await interaction.response.send_message(embed=embed, ephemeral=True)
 
-@bot.tree.command(name="freeze", description="Skip today without losing your streak (earn 1 every 5 days)")
+@bot.tree.command(name="freeze", description="Skip today without losing your streak")
 async def freeze(interaction: discord.Interaction):
     user_id = str(interaction.user.id)
-    data = load_data()
-    if user_id not in data:
-        await interaction.response.send_message("No streak to freeze yet!", ephemeral=True)
+    user = get_user(user_id)
+    if not user:
+        await interaction.response.send_message("No streak yet!", ephemeral=True)
         return
-    if data[user_id].get("freeze_available", 0) < 1:
+    if user.get("freeze_available", 0) < 1:
         await interaction.response.send_message(
-            "No freezes left. Commit 5 days straight to earn one back. 💪",
+            "No freezes left. Commit 5 days straight to earn one. 💪",
             ephemeral=True
         )
         return
-    data[user_id]["committed_today"] = True
-    data[user_id]["freeze_available"] -= 1
-    save_data(data)
+    update_user(user_id, {
+        "committed_today": True,
+        "freeze_available": user["freeze_available"] - 1
+    })
     embed = discord.Embed(
         title="❄️ Streak Freeze Used",
-        description=f"**{interaction.user.mention}** used a freeze. Streak protected for today.\nDeadpool allows it. Once.",
+        description=f"**{interaction.user.mention}** used a freeze. Deadpool allows it. Once.",
         color=discord.Color.blue()
     )
-    embed.add_field(name="Freezes Remaining", value=f"**{data[user_id]['freeze_available']}**", inline=True)
+    embed.add_field(name="Freezes Left", value=f"**{user['freeze_available'] - 1}**")
     await interaction.response.send_message(embed=embed)
 
-@bot.tree.command(name="weekly", description="See the group's weekly summary")
+@bot.tree.command(name="weekly", description="Group weekly summary")
 async def weekly(interaction: discord.Interaction):
-    data = load_data()
-    if not data:
+    users = get_all_users()
+    if not users:
         await interaction.response.send_message("No data yet!", ephemeral=True)
         return
     summary_text = ""
-    for user_id, info in data.items():
-        commits_this_week = len([
-            h for h in info.get("history", [])
-            if h["date"] >= datetime.now().strftime("%Y-%m-%d")[:8] + "01"
-        ])
-        summary_text += f"**{info['username']}** — {info['streak']} day streak | {commits_this_week} days this month\n"
+    for user in users:
+        history = json.loads(user.get("history", "[]"))
+        summary_text += f"**{user['username']}** — {user['streak']} day streak | {len(history)} total days\n"
     embed = discord.Embed(
-        title="📊 June Progress — Group Summary",
-        description=summary_text or "Nothing yet!",
+        title="📊 June Progress",
+        description=summary_text,
         color=discord.Color.purple()
     )
-    embed.set_footer(text="CAT 2026 | June prep")
+    embed.add_field(name="📅 June left", value=f"**{days_left_in_june()} days**", inline=True)
+    embed.add_field(name="⏳ Days to CAT", value=f"**{days_to_cat()} days**", inline=True)
     await interaction.response.send_message(embed=embed)
 
 async def reminder_first():
@@ -201,67 +281,66 @@ async def reminder_first():
     if not channel:
         return
     embed = discord.Embed(
-        title="🔴 Daily Commit Time",
-        description="Hey! Deadpool here.\n\nTime to reflect on your day and protect your streak.\n\nUse **/commit** and log:\n📚 Quant\n🧩 DILR\n📖 VARC\n⚡ Personal challenge",
+        title="🔴 Time to Log Your Day",
+        description=f"Hey! Deadpool here.\n\nClick below and log what you did today.\n\n📚 Quant | 🧩 DILR | 📖 VARC | ⚡ Personal\n\n📅 June left: **{days_left_in_june()} days**\n⏳ Days to CAT: **{days_to_cat()} days**",
         color=discord.Color.orange()
     )
     embed.set_footer(text="Reminder 1 of 3 | Streak resets at midnight")
-    await channel.send(embed=embed)
+    await channel.send(embed=embed, view=CommitButton())
 
 async def reminder_second():
     channel = bot.get_channel(CHANNEL_ID)
     if not channel:
         return
-    data = load_data()
-    not_committed = [info["username"] for uid, info in data.items() if not info["committed_today"]]
+    users = get_all_users()
+    not_committed = [f"<@{u['user_id']}>" for u in users if not u["committed_today"]]
     if not not_committed:
         return
-    names = ", ".join(not_committed)
+    names = " ".join(not_committed)
     embed = discord.Embed(
         title="⚠️ Still Waiting...",
-        description=f"**{names}** — Deadpool is getting impatient.\n\nYou have 3 hours left.\n\n**/commit** before midnight or the streak dies. 🔪",
+        description=f"{names}\n\nDeadpool is getting impatient. 3 hours left.\n\nClick below. Now.\n\n⏳ **{days_to_cat()} days to CAT remaining.**",
         color=discord.Color.red()
     )
     embed.set_footer(text="Reminder 2 of 3 | 3 hours left")
-    await channel.send(embed=embed)
+    await channel.send(embed=embed, view=CommitButton())
 
 async def reminder_final():
     channel = bot.get_channel(CHANNEL_ID)
     if not channel:
         return
-    data = load_data()
-    not_committed = [info["username"] for uid, info in data.items() if not info["committed_today"]]
+    users = get_all_users()
+    not_committed = [f"<@{u['user_id']}>" for u in users if not u["committed_today"]]
     if not not_committed:
         return
-    names = ", ".join(not_committed)
+    names = " ".join(not_committed)
     embed = discord.Embed(
-        title="🚨 FINAL WARNING",
-        description=f"**{names}**\n\n30 minutes left.\n\nDeadpool does not forgive. **/commit** NOW or lose everything. 💀",
+        title="🚨 LAST CHANCE",
+        description=f"{names}\n\n30 minutes left before streak dies.\n\nDeadpool does not forgive. 💀\n\n⏳ **{days_to_cat()} days to CAT. Don't waste them.**",
         color=discord.Color.dark_red()
     )
     embed.set_footer(text="Final reminder | Midnight reset incoming")
-    await channel.send(embed=embed)
+    await channel.send(embed=embed, view=CommitButton())
 
 async def daily_streak_check():
     channel = bot.get_channel(CHANNEL_ID)
     if not channel:
         return
-    data = load_data()
+    users = get_all_users()
     shame_list = []
-    for user_id, user_info in data.items():
-        if not user_info["committed_today"]:
-            if user_info["streak"] > 0:
+    for user in users:
+        if not user["committed_today"]:
+            if user["streak"] > 0:
                 roast = random.choice(SHAME_MESSAGES)
-                shame_list.append(f"<@{user_id}> {roast}")
-            user_info["streak"] = 0
+                shame_list.append(f"<@{user['user_id']}> {roast}")
+            update_user(user["user_id"], {"streak": 0, "committed_today": False})
         else:
-            user_info["committed_today"] = False
-    save_data(data)
+            update_user(user["user_id"], {"committed_today": False})
     if shame_list:
         shame_text = "\n\n".join(shame_list)
         embed = discord.Embed(
             title="🦉 Deadpool checked in...",
-            description=f"{shame_text}\n\n━━━━━━━━━━━━━━━\nTomorrow is a new day. Don't waste it.",
+            description=f"{shame_text}\n\n━━━━━━━━━━━━\nTomorrow is a new day. Don't waste it.\n\n⏳ **{days_to_cat()} days to CAT.**",
             color=discord.Color.red()
         )
         await channel.send(embed=embed)
@@ -269,7 +348,7 @@ async def daily_streak_check():
         msg = random.choice(WELL_DONE_MESSAGES)
         embed = discord.Embed(
             title="✅ Daily Check Complete",
-            description=msg,
+            description=f"{msg}\n\n⏳ **{days_to_cat()} days to CAT. {days_left_in_june()} days left in June.**",
             color=discord.Color.green()
         )
         await channel.send(embed=embed)
