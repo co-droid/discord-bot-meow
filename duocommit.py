@@ -1,12 +1,12 @@
 import discord
 import os
+import json
+import random
 from discord.ext import commands
 from discord import app_commands
 from datetime import datetime
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-import json
-import random
-bot.run(os.environ["DISCORD_TOKEN"])
+
 intents = discord.Intents.default()
 intents.message_content = True
 bot = commands.Bot(command_prefix="!", intents=intents)
@@ -114,7 +114,7 @@ async def freeze(interaction: discord.Interaction):
         return
     if data[user_id].get("freeze_available", 0) < 1:
         await interaction.response.send_message(
-            "No freezes available. Earn one back next week by committing 5 days straight.",
+            "No freezes available. Earn one back by committing 5 days straight.",
             ephemeral=True
         )
         return
@@ -198,3 +198,4 @@ async def daily_streak_check():
     else:
         await channel.send("Everyone committed today. Duo is pleased. Keep going.")
 
+bot.run(os.environ["DISCORD_TOKEN"])
