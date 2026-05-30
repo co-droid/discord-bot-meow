@@ -1,12 +1,12 @@
 import discord
+import os
 from discord.ext import commands
 from discord import app_commands
 from datetime import datetime
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 import json
-import os
 import random
-
+bot.run(os.environ["DISCORD_TOKEN"])
 intents = discord.Intents.default()
 intents.message_content = True
 bot = commands.Bot(command_prefix="!", intents=intents)
@@ -198,4 +198,3 @@ async def daily_streak_check():
     else:
         await channel.send("Everyone committed today. Duo is pleased. Keep going.")
 
-bot.run("MTUxMDI4OTkyOTg5OTQ3NTA3NA.G3V05G.RavErxZW8Fk54f1pkbK_z_GzVPS9Nj5sVR4128")
