@@ -1,0 +1,2 @@
+[deploy]
+startCommand = "python duocommit.py"
