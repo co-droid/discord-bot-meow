@@ -16,7 +16,8 @@ intents = discord.Intents.default()
 intents.message_content = True
 bot = commands.Bot(command_prefix="!", intents=intents)
 
-CHANNEL_ID = 1510286419262836776
+# CHANNEL_ID = 1510286419262836776
+CHANNEL_ID= 1510286042287050782
 
 CAT_DATE = date(2026, 11, 29)
 JUNE_END = date(2026, 6, 30)
